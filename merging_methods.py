@@ -155,6 +155,44 @@ def _trim_topk_task_deltas(deltas: TaskDeltas, topk_percent: float) -> TaskDelta
     return trimmed
 
 
+def weighted_sum_merge(
+    deltas_list: Sequence[TaskDeltas],
+    weights: Sequence[float],
+    scaling: float = 1.0,
+) -> TaskDeltas:
+    """Weighted Sum: Delta W = lambda * sum_t w_t * Delta W_t."""
+    if not deltas_list:
+        raise ValueError("deltas_list must be non-empty")
+    if len(deltas_list) != len(weights):
+        raise ValueError("deltas_list and weights must have the same length")
+    merged: TaskDeltas = {}
+    for layer_name in deltas_list[0].keys():
+        acc = torch.zeros_like(deltas_list[0][layer_name], dtype=torch.float32)
+        for deltas, w in zip(deltas_list, weights):
+            acc.add_(deltas[layer_name].float(), alpha=float(w))
+        merged[layer_name] = float(scaling) * acc
+    return merged
+
+
+def _ties_elect_and_disjoint_mean(
+    prepared_tasks: Sequence[TaskDeltas],
+    scaling: float = 1.0,
+) -> TaskDeltas:
+    """Elect dominant sign by total magnitude and compute scaled disjoint mean."""
+    merged: TaskDeltas = {}
+    for layer_name in prepared_tasks[0].keys():
+        stacked = torch.stack([t[layer_name] for t in prepared_tasks], dim=0)  # (T, d_out, d_in)
+        total_signed = stacked.sum(dim=0)
+        elected_sign = torch.sign(total_signed)  # -1, 0, or +1
+
+        aligned_mask = (stacked * elected_sign.unsqueeze(0)) > 0
+        aligned_sum = (stacked * aligned_mask.to(stacked.dtype)).sum(dim=0)
+        aligned_count = aligned_mask.sum(dim=0).clamp(min=1).to(stacked.dtype)
+        disjoint_mean = aligned_sum / aligned_count
+        merged[layer_name] = float(scaling) * disjoint_mean
+    return merged
+
+
 def ties_merge(
     deltas_list: Sequence[TaskDeltas],
     topk_percent: float = 20.0,
@@ -165,19 +203,44 @@ def ties_merge(
         raise ValueError("deltas_list must be non-empty")
 
     trimmed_tasks = [_trim_topk_task_deltas(d, topk_percent) for d in deltas_list]
-    merged: TaskDeltas = {}
-    for layer_name in deltas_list[0].keys():
-        stacked = torch.stack([t[layer_name] for t in trimmed_tasks], dim=0)  # (T, d_out, d_in)
-        total_signed = stacked.sum(dim=0)
-        elected_sign = torch.sign(total_signed)  # -1, 0, or +1
+    return _ties_elect_and_disjoint_mean(trimmed_tasks, scaling=scaling)
 
-        aligned_mask = (stacked * elected_sign.unsqueeze(0)) > 0
-        aligned_sum = (stacked * aligned_mask.to(stacked.dtype)).sum(dim=0)
-        aligned_count = aligned_mask.sum(dim=0).clamp(min=1).to(stacked.dtype)
-        disjoint_mean = aligned_sum / aligned_count
-        merged[layer_name] = float(scaling) * disjoint_mean
 
-    return merged
+def _dare_drop_and_rescale(
+    deltas: TaskDeltas,
+    drop_rate: float,
+    generator: torch.Generator,
+) -> TaskDeltas:
+    """Randomly drop delta entries with probability drop_rate and rescale kept ones by 1/(1-p)."""
+    if not (0.0 <= drop_rate < 1.0):
+        raise ValueError(f"drop_rate must be in [0.0, 1.0), got {drop_rate}")
+    if drop_rate == 0.0:
+        return {k: v.float().clone() for k, v in deltas.items()}
+
+    keep_prob = 1.0 - float(drop_rate)
+    inv_keep = 1.0 / keep_prob
+    rescaled: TaskDeltas = {}
+    for layer_name, mat in deltas.items():
+        mat_f = mat.float()
+        keep_mask = torch.rand(mat_f.shape, generator=generator, dtype=torch.float32) >= drop_rate
+        rescaled[layer_name] = (mat_f * keep_mask.to(torch.float32)) * inv_keep
+    return rescaled
+
+
+def dare_ties_merge(
+    deltas_list: Sequence[TaskDeltas],
+    drop_rate: float = 0.5,
+    scaling: float = 1.0,
+    seed: int = 42,
+) -> TaskDeltas:
+    """DARE-TIES: Random drop (rate p) + 1/(1-p) rescale, TIES sign election & disjoint mean."""
+    if not deltas_list:
+        raise ValueError("deltas_list must be non-empty")
+
+    gen = torch.Generator(device="cpu")
+    gen.manual_seed(int(seed))
+    dare_tasks = [_dare_drop_and_rescale(d, drop_rate=drop_rate, generator=gen) for d in deltas_list]
+    return _ties_elect_and_disjoint_mean(dare_tasks, scaling=scaling)
 
 
 def compute_headroom_weights(

@@ -65,9 +65,12 @@ PROMPT_TEMPLATE: str = "a photo of a {class_name}"
 TASK_ARITHMETIC_LAMBDAS: list[float] = [0.3, 0.5, 0.7, 1.0]
 TIES_TOPK_PERCENT: float = 20.0
 TIES_LAMBDAS: list[float] = [0.3, 0.5, 0.7, 1.0, 1.2, 1.5, 2.0]
+DARE_DROP_RATE: float = 0.5
+DARE_TIES_LAMBDAS: list[float] = [0.3, 0.5, 0.7, 1.0, 1.2, 1.5, 2.0]
 OSR_HEADROOM_BETA: float = 0.20
 OSR_ORTHO_V: bool = False
 OSR_LAMBDAS: list[float] = [0.5, 1.0, 1.5, 2.0, 2.5, 3.0, 3.5, 4.0]
+LAMBDA_SENSITIVITY_GRID: list[float] = [0.3, 0.5, 0.7, 1.0, 1.5, 2.0, 3.0]
 
 
 def ensure_dirs() -> None:

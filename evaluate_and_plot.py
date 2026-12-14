@@ -34,12 +34,14 @@ from merging_methods import (
     compute_headroom_weights,
     compute_osr_orthogonalized_deltas,
     compute_pairwise_interference,
+    dare_ties_merge,
     extract_lora_deltas_from_checkpoint,
     get_base_target_weights,
     osr_merge,
     simple_average_merge,
     task_arithmetic_merge,
     ties_merge,
+    weighted_sum_merge,
 )
 from train_loras import evaluate_loader
 
@@ -120,6 +122,27 @@ def _tune_lambda_on_validation(
     return best_lam, best_deltas, best_val_avg
 
 
+def _build_metric_row(
+    label_col: str,
+    label_val: str,
+    accs: Dict[str, float],
+    expert_test_accs: Dict[str, float],
+    tasks: Sequence[str],
+    extra_fields: Optional[Dict[str, object]] = None,
+) -> Dict[str, object]:
+    """Format a standardized per-task + average + normalized accuracy summary row."""
+    row: Dict[str, object] = {label_col: label_val}
+    if extra_fields:
+        row.update(extra_fields)
+    for t in tasks:
+        row[config.TASK_DISPLAY_NAMES[t]] = round(accs[t] * 100.0, 2)
+    avg_acc = float(np.mean([accs[t] for t in tasks])) * 100.0
+    norm_acc = float(np.mean([accs[t] / max(expert_test_accs[t], 1e-8) for t in tasks])) * 100.0
+    row["Average Accuracy (%)"] = round(avg_acc, 2)
+    row["Normalized Accuracy (%)"] = round(norm_acc, 2)
+    return row
+
+
 def run_multitask_experiment(
     clip_model: CLIPModel,
     base_weights: Dict[str, torch.Tensor],
@@ -130,8 +153,9 @@ def run_multitask_experiment(
     lora_rank: int,
     device: str,
     amp_dtype: torch.dtype,
-) -> Tuple[pd.DataFrame, Dict[str, float], Dict[str, float]]:
-    """Run all 6 multi-task setups and build summary_multitask.csv dataframe."""
+    seed: int = config.SEED,
+) -> Tuple[pd.DataFrame, Dict[str, float], Dict[str, float], Dict[str, object]]:
+    """Run all 7 multi-task setups (including DARE-TIES) and build summary_multitask.csv."""
     tasks = config.TASKS
     print("\n=== Experiment 1: Multi-Task Model Merging ===")
 
@@ -207,7 +231,27 @@ def run_multitask_experiment(
         clip_model, base_weights, ties_deltas, bundles, text_embs, tasks, "test", device, amp_dtype
     )
 
-    # 6. Proposed Method: OSR-Merge (precompute unscaled orthogonalized sum once, sweep lambda)
+    # 6. DARE-TIES (random drop p=0.5, rescale 1/(1-p), TIES election/disjoint mean, val lambda)
+    dare_ties_unscaled = dare_ties_merge(
+        ordered_deltas, drop_rate=config.DARE_DROP_RATE, scaling=1.0, seed=seed
+    )
+    dare_lam, dare_deltas, _ = _tune_lambda_on_validation(
+        method_label="DARE-TIES",
+        lambdas=config.DARE_TIES_LAMBDAS,
+        build_deltas_fn=lambda lam: {k: lam * v for k, v in dare_ties_unscaled.items()},
+        clip_model=clip_model,
+        base_weights=base_weights,
+        eval_sources=val_caches,
+        text_embs=text_embs,
+        task_names=tasks,
+        device=device,
+        amp_dtype=amp_dtype,
+    )
+    dare_test_accs = _evaluate_tasks(
+        clip_model, base_weights, dare_deltas, bundles, text_embs, tasks, "test", device, amp_dtype
+    )
+
+    # 7. Proposed Method: OSR-Merge (precompute unscaled orthogonalized sum once, sweep lambda)
     osr_unscaled, _ = osr_merge(
         deltas_list=ordered_deltas,
         zeroshot_accs=ordered_zs_val,
@@ -234,27 +278,42 @@ def run_multitask_experiment(
         clip_model, base_weights, osr_deltas, bundles, text_embs, tasks, "test", device, amp_dtype
     )
 
-    def _build_row(method_name: str, accs: Dict[str, float], lam_str: str) -> Dict[str, object]:
-        row: Dict[str, object] = {"Method": method_name}
-        for t in tasks:
-            row[config.TASK_DISPLAY_NAMES[t]] = round(accs[t] * 100.0, 2)
-        avg_acc = float(np.mean([accs[t] for t in tasks])) * 100.0
-        norm_acc = float(np.mean([accs[t] / max(expert_test_accs[t], 1e-8) for t in tasks])) * 100.0
-        row["Average Accuracy (%)"] = round(avg_acc, 2)
-        row["Normalized Accuracy (%)"] = round(norm_acc, 2)
+    def _row(method_name: str, accs: Dict[str, float], lam_str: str) -> Dict[str, object]:
+        row = _build_metric_row("Method", method_name, accs, expert_test_accs, tasks)
         row["Best Lambda"] = lam_str
         return row
 
     rows = [
-        _build_row("Zero-Shot Base CLIP", zs_test_accs, "-"),
-        _build_row("Single-Task LoRA Experts", expert_test_accs, "-"),
-        _build_row("Simple Averaging", simple_test_accs, "-"),
-        _build_row("Task Arithmetic", ta_test_accs, f"{ta_lam:.2f}"),
-        _build_row("TIES-Merging", ties_test_accs, f"{ties_lam:.2f}"),
-        _build_row("OSR-Merge (Proposed)", osr_test_accs, f"{osr_lam:.2f}"),
+        _row("Zero-Shot Base CLIP", zs_test_accs, "-"),
+        _row("Single-Task LoRA Experts", expert_test_accs, "-"),
+        _row("Simple Averaging", simple_test_accs, "-"),
+        _row("Task Arithmetic", ta_test_accs, f"{ta_lam:.2f}"),
+        _row("TIES-Merging", ties_test_accs, f"{ties_lam:.2f}"),
+        _row("DARE-TIES", dare_test_accs, f"{dare_lam:.2f}"),
+        _row("OSR-Merge (Proposed)", osr_test_accs, f"{osr_lam:.2f}"),
     ]
     df = pd.DataFrame(rows)
-    return df, zs_val_accs, expert_test_accs
+
+    artifacts = {
+        "headroom_weights": headroom_weights,
+        "unscaled_bases": {
+            "Task Arithmetic": ta_unscaled,
+            "TIES-Merging": ties_unscaled,
+            "DARE-TIES": dare_ties_unscaled,
+            "OSR-Merge (Proposed)": osr_unscaled,
+        },
+        "precomputed_test": {
+            ("Task Arithmetic", round(ta_lam, 4)): ta_test_accs,
+            ("TIES-Merging", round(ties_lam, 4)): ties_test_accs,
+            ("DARE-TIES", round(dare_lam, 4)): dare_test_accs,
+            ("OSR-Merge (Proposed)", round(osr_lam, 4)): osr_test_accs,
+        },
+        "ta_lam": ta_lam,
+        "ta_test_accs": ta_test_accs,
+        "osr_lam": osr_lam,
+        "osr_test_accs": osr_test_accs,
+    }
+    return df, zs_val_accs, expert_test_accs, artifacts
 
 
 def run_continual_experiment(
@@ -453,6 +512,148 @@ def run_interference_diagnostics(
     return pd.DataFrame(rows)
 
 
+def run_ablation_experiment(
+    clip_model: CLIPModel,
+    base_weights: Dict[str, torch.Tensor],
+    bundles: Dict[str, TaskDataBundle],
+    val_caches: Dict[str, List[Tuple[torch.Tensor, torch.Tensor]]],
+    text_embs: Dict[str, torch.Tensor],
+    task_deltas: Dict[str, TaskDeltas],
+    zs_val_accs: Dict[str, float],
+    expert_test_accs: Dict[str, float],
+    artifacts: Dict[str, object],
+    lora_rank: int,
+    device: str,
+    amp_dtype: torch.dtype,
+) -> pd.DataFrame:
+    """Run controlled ablation comparing Baseline, Headroom-Only, Orthogonal-Only, and Full OSR."""
+    print("\n=== Experiment 4: OSR-Merge Component Ablation Study ===")
+    tasks = config.TASKS
+    ordered_deltas = [task_deltas[t] for t in tasks]
+    ordered_zs_val = [zs_val_accs[t] for t in tasks]
+    headroom_weights: List[float] = artifacts["headroom_weights"]  # type: ignore[assignment]
+
+    # 1. Task Arithmetic (Baseline) - reuse validated run
+    ta_lam = float(artifacts["ta_lam"])  # type: ignore[arg-type]
+    ta_test_accs: Dict[str, float] = artifacts["ta_test_accs"]  # type: ignore[assignment]
+
+    # 2. Headroom-Only (headroom weighting without orthogonal SVD projection)
+    hr_only_unscaled = weighted_sum_merge(ordered_deltas, headroom_weights, scaling=1.0)
+    hr_lam, hr_deltas, _ = _tune_lambda_on_validation(
+        method_label="Ablation: Headroom-Only",
+        lambdas=config.OSR_LAMBDAS,
+        build_deltas_fn=lambda lam: {k: lam * v for k, v in hr_only_unscaled.items()},
+        clip_model=clip_model,
+        base_weights=base_weights,
+        eval_sources=val_caches,
+        text_embs=text_embs,
+        task_names=tasks,
+        device=device,
+        amp_dtype=amp_dtype,
+    )
+    hr_test_accs = _evaluate_tasks(
+        clip_model, base_weights, hr_deltas, bundles, text_embs, tasks, "test", device, amp_dtype
+    )
+
+    # 3. Orthogonal-Only (SVD orthogonal subspace projection with uniform 1/T weights)
+    ortho_only_unscaled, _ = osr_merge(
+        deltas_list=ordered_deltas,
+        zeroshot_accs=ordered_zs_val,
+        rank=lora_rank,
+        scaling=1.0,
+        ortho_mode="whitening",
+        headroom_beta=0.0,
+        ortho_v=config.OSR_ORTHO_V,
+        svd_device=device,
+    )
+    ortho_lam, ortho_deltas, _ = _tune_lambda_on_validation(
+        method_label="Ablation: Orthogonal-Only",
+        lambdas=config.OSR_LAMBDAS,
+        build_deltas_fn=lambda lam: {k: lam * v for k, v in ortho_only_unscaled.items()},
+        clip_model=clip_model,
+        base_weights=base_weights,
+        eval_sources=val_caches,
+        text_embs=text_embs,
+        task_names=tasks,
+        device=device,
+        amp_dtype=amp_dtype,
+    )
+    ortho_test_accs = _evaluate_tasks(
+        clip_model, base_weights, ortho_deltas, bundles, text_embs, tasks, "test", device, amp_dtype
+    )
+
+    # 4. Full OSR-Merge - reuse validated run
+    osr_lam = float(artifacts["osr_lam"])  # type: ignore[arg-type]
+    osr_test_accs: Dict[str, float] = artifacts["osr_test_accs"]  # type: ignore[assignment]
+
+    ablation_specs = [
+        ("Task Arithmetic (Baseline)", "No", "No", ta_test_accs, ta_lam),
+        ("Headroom-Only", "No", "Yes", hr_test_accs, hr_lam),
+        ("Orthogonal-Only", "Yes", "No", ortho_test_accs, ortho_lam),
+        ("Full OSR-Merge", "Yes", "Yes", osr_test_accs, osr_lam),
+    ]
+    rows = [
+        {
+            **_build_metric_row(
+                "Variant",
+                variant,
+                accs,
+                expert_test_accs,
+                tasks,
+                extra_fields={"Orthogonal SVD": use_ortho, "Headroom Weights": use_hr},
+            ),
+            "Best Lambda": f"{lam:.2f}",
+        }
+        for variant, use_ortho, use_hr, accs, lam in ablation_specs
+    ]
+    return pd.DataFrame(rows)
+
+
+def run_lambda_sensitivity_experiment(
+    clip_model: CLIPModel,
+    base_weights: Dict[str, torch.Tensor],
+    bundles: Dict[str, TaskDataBundle],
+    text_embs: Dict[str, torch.Tensor],
+    expert_test_accs: Dict[str, float],
+    artifacts: Dict[str, object],
+    device: str,
+    amp_dtype: torch.dtype,
+) -> pd.DataFrame:
+    """Evaluate test accuracy across lambda grid for TA, TIES, DARE-TIES, and OSR-Merge."""
+    print("\n=== Experiment 5: Lambda Sensitivity Analysis ===")
+    tasks = config.TASKS
+    unscaled_bases: Dict[str, TaskDeltas] = artifacts["unscaled_bases"]  # type: ignore[assignment]
+    precomputed_test: Dict[Tuple[str, float], Dict[str, float]] = artifacts["precomputed_test"]  # type: ignore[assignment]
+    methods = ["Task Arithmetic", "TIES-Merging", "DARE-TIES", "OSR-Merge (Proposed)"]
+
+    rows: List[Dict[str, object]] = []
+    for method in methods:
+        base_delta = unscaled_bases[method]
+        for lam in config.LAMBDA_SENSITIVITY_GRID:
+            cache_key = (method, round(float(lam), 4))
+            if cache_key in precomputed_test:
+                test_accs = precomputed_test[cache_key]
+            else:
+                scaled = {k: float(lam) * v for k, v in base_delta.items()}
+                test_accs = _evaluate_tasks(
+                    clip_model, base_weights, scaled, bundles, text_embs, tasks, "test", device, amp_dtype
+                )
+            row = _build_metric_row(
+                "Method",
+                method,
+                test_accs,
+                expert_test_accs,
+                tasks,
+                extra_fields={"Lambda": float(lam)},
+            )
+            print(
+                f"  [{method:<20}] lambda={lam:.1f} -> test_avg={row['Average Accuracy (%)']:.2f}%"
+            )
+            rows.append(row)
+
+    return pd.DataFrame(rows)
+
+
 def _configure_plot_style() -> None:
     sns.set_theme(style="whitegrid", context="paper", font_scale=1.05)
     plt.rcParams.update(
@@ -473,11 +674,11 @@ def plot_multitask_comparison(df: pd.DataFrame, output_path: Path) -> None:
     category_labels = [config.TASK_DISPLAY_NAMES[t] for t in config.TASKS] + ["Average"]
 
     methods = df["Method"].tolist()
-    palette = ["#7f8c8d", "#2c3e50", "#3498db", "#e67e22", "#9b59b6", "#16a085"]
+    palette = ["#7f8c8d", "#2c3e50", "#3498db", "#e67e22", "#9b59b6", "#e74c3c", "#16a085"]
 
-    fig, ax = plt.subplots(figsize=(12.5, 5.6))
+    fig, ax = plt.subplots(figsize=(13.6, 5.8))
     x = np.arange(len(categories))
-    total_width = 0.82
+    total_width = 0.84
     bar_width = total_width / len(methods)
 
     for idx, method in enumerate(methods):
@@ -502,7 +703,7 @@ def plot_multitask_comparison(df: pd.DataFrame, output_path: Path) -> None:
                 textcoords="offset points",
                 ha="center",
                 va="bottom",
-                fontsize=6.5,
+                fontsize=6.2,
                 rotation=90,
             )
 
@@ -519,9 +720,9 @@ def plot_multitask_comparison(df: pd.DataFrame, output_path: Path) -> None:
     ax.legend(
         loc="upper center",
         bbox_to_anchor=(0.5, -0.12),
-        ncol=3,
+        ncol=4,
         frameon=True,
-        fontsize=9.5,
+        fontsize=9.2,
     )
     plt.tight_layout()
     fig.savefig(output_path, dpi=300, bbox_inches="tight")
@@ -656,7 +857,171 @@ def plot_layerwise_interference(df: pd.DataFrame, output_path: Path) -> None:
     plt.close(fig)
 
 
-def evaluate_and_plot_all(full: bool = False, seed: int = config.SEED) -> Tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
+def plot_ablation(df: pd.DataFrame, output_path: Path) -> None:
+    """Create 300-DPI 2-panel ablation chart across per-task and overall average accuracy."""
+    _configure_plot_style()
+    task_cols = [config.TASK_DISPLAY_NAMES[t] for t in config.TASKS]
+    variants = df["Variant"].tolist()
+    palette = ["#e67e22", "#3498db", "#9b59b6", "#16a085"]
+
+    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(13.4, 5.0), gridspec_kw={"width_ratios": [1.35, 1.0]})
+
+    # Left panel: Per-task test accuracy grouped bars
+    x = np.arange(len(task_cols))
+    total_width = 0.80
+    bar_width = total_width / len(variants)
+    for idx, variant in enumerate(variants):
+        row = df[df["Variant"] == variant].iloc[0]
+        vals = [float(row[c]) for c in task_cols]
+        offsets = x - total_width / 2.0 + (idx + 0.5) * bar_width
+        bars = ax1.bar(
+            offsets,
+            vals,
+            width=bar_width * 0.92,
+            label=variant,
+            color=palette[idx % len(palette)],
+            edgecolor="white",
+            linewidth=0.6,
+        )
+        for bar in bars:
+            h = bar.get_height()
+            ax1.annotate(
+                f"{h:.1f}",
+                xy=(bar.get_x() + bar.get_width() / 2.0, h),
+                xytext=(0, 2),
+                textcoords="offset points",
+                ha="center",
+                va="bottom",
+                fontsize=7.0,
+                rotation=90,
+            )
+
+    min_task_val = float(df[task_cols].min().min())
+    ax1.set_ylim(max(0.0, min_task_val - 6.0), 101.5)
+    ax1.set_xticks(x)
+    ax1.set_xticklabels(task_cols, fontsize=10, fontweight="bold")
+    ax1.set_ylabel("Test Accuracy (%)", fontsize=10.5, fontweight="bold")
+    ax1.set_title("Per-Dataset Test Accuracy by Component", fontsize=11.5, fontweight="bold")
+    ax1.legend(
+        loc="upper center",
+        bbox_to_anchor=(0.5, -0.13),
+        ncol=2,
+        fontsize=8.5,
+        frameon=True,
+    )
+
+    # Right panel: Average and Normalized Accuracy comparison
+    x2 = np.arange(len(variants))
+    avg_vals = df["Average Accuracy (%)"].astype(float).tolist()
+    norm_vals = df["Normalized Accuracy (%)"].astype(float).tolist()
+    w2 = 0.36
+    bars_avg = ax2.bar(x2 - w2 / 2.0, avg_vals, width=w2, label="Average Accuracy (%)", color="#2c3e50", edgecolor="white")
+    bars_norm = ax2.bar(x2 + w2 / 2.0, norm_vals, width=w2, label="Normalized Accuracy (%)", color="#16a085", edgecolor="white")
+
+    for bars in (bars_avg, bars_norm):
+        for bar in bars:
+            h = bar.get_height()
+            ax2.annotate(
+                f"{h:.2f}",
+                xy=(bar.get_x() + bar.get_width() / 2.0, h),
+                xytext=(0, 3),
+                textcoords="offset points",
+                ha="center",
+                va="bottom",
+                fontsize=7.5,
+                fontweight="bold",
+            )
+
+    min_summary_val = min(min(avg_vals), min(norm_vals))
+    ax2.set_ylim(max(0.0, min_summary_val - 4.0), 101.5)
+    ax2.set_xticks(x2)
+    ax2.set_xticklabels(
+        [v.replace(" (", "\n(") for v in variants],
+        fontsize=8.5,
+        fontweight="bold",
+    )
+    ax2.set_ylabel("Score (%)", fontsize=10.5, fontweight="bold")
+    ax2.set_title("Overall Average & Normalized Accuracy", fontsize=11.5, fontweight="bold")
+    ax2.legend(
+        loc="upper center",
+        bbox_to_anchor=(0.5, -0.13),
+        ncol=2,
+        fontsize=8.5,
+        frameon=True,
+    )
+
+    fig.suptitle(
+        "Ablation Study: Contribution of Orthogonal Subspace Projection & Headroom Weighting",
+        fontsize=12.8,
+        fontweight="bold",
+        y=1.01,
+    )
+    plt.tight_layout()
+    fig.savefig(output_path, dpi=300, bbox_inches="tight")
+    plt.close(fig)
+
+
+def plot_lambda_sensitivity(df: pd.DataFrame, output_path: Path) -> None:
+    """Create 300-DPI line plot of Average Test Accuracy across lambda scaling values."""
+    _configure_plot_style()
+    methods = ["Task Arithmetic", "TIES-Merging", "DARE-TIES", "OSR-Merge (Proposed)"]
+    styles = {
+        "Task Arithmetic": {"color": "#e67e22", "marker": "o", "linestyle": "--"},
+        "TIES-Merging": {"color": "#9b59b6", "marker": "s", "linestyle": "-."},
+        "DARE-TIES": {"color": "#e74c3c", "marker": "^", "linestyle": ":"},
+        "OSR-Merge (Proposed)": {"color": "#16a085", "marker": "D", "linestyle": "-"},
+    }
+
+    lambdas = sorted(df["Lambda"].unique().tolist())
+    fig, ax = plt.subplots(figsize=(9.5, 5.2))
+
+    for method in methods:
+        sub = df[df["Method"] == method].sort_values("Lambda")
+        st = styles[method]
+        ax.plot(
+            sub["Lambda"],
+            sub["Average Accuracy (%)"],
+            label=method,
+            linewidth=2.4,
+            markersize=7.5,
+            **st,
+        )
+        # Annotate peak point for each method
+        peak_row = sub.loc[sub["Average Accuracy (%)"].idxmax()]
+        ax.annotate(
+            f"{peak_row['Average Accuracy (%)']:.2f}%",
+            xy=(float(peak_row["Lambda"]), float(peak_row["Average Accuracy (%)"])),
+            xytext=(0, 8),
+            textcoords="offset points",
+            ha="center",
+            fontsize=8.2,
+            fontweight="bold",
+            color=st["color"],
+        )
+
+    ax.set_xticks(lambdas)
+    ax.set_xticklabels([f"{l:.1f}" for l in lambdas], fontsize=10)
+    ax.set_xlabel("Merging Scaling Factor (λ)", fontsize=11, fontweight="bold")
+    ax.set_ylabel("Average Test Accuracy (%)", fontsize=11, fontweight="bold")
+    min_acc = float(df["Average Accuracy (%)"].min())
+    max_acc = float(df["Average Accuracy (%)"].max())
+    ax.set_ylim(max(0.0, min_acc - 6.0), min(102.0, max_acc + 4.5))
+    ax.set_title(
+        "Lambda Sensitivity Analysis Across Multi-Task LoRA Merging Methods",
+        fontsize=12.5,
+        fontweight="bold",
+        pad=12,
+    )
+    ax.legend(loc="best", fontsize=9.8, frameon=True)
+    plt.tight_layout()
+    fig.savefig(output_path, dpi=300, bbox_inches="tight")
+    plt.close(fig)
+
+
+def evaluate_and_plot_all(
+    full: bool = False,
+    seed: int = config.SEED,
+) -> Tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame, pd.DataFrame, pd.DataFrame]:
     """Run all merging evaluations, diagnostics, CSV exports, and 300-DPI plot exports."""
     config.ensure_dirs()
     config.set_seed(seed)
@@ -709,7 +1074,7 @@ def evaluate_and_plot_all(full: bool = False, seed: int = config.SEED) -> Tuple[
     base_weights = get_base_target_weights(clip_model.vision_model, target_layer_names)
 
     # Experiment 1: Multi-Task Merging
-    df_multitask, zs_val_accs, _ = run_multitask_experiment(
+    df_multitask, zs_val_accs, expert_test_accs, artifacts = run_multitask_experiment(
         clip_model=clip_model,
         base_weights=base_weights,
         bundles=bundles,
@@ -719,6 +1084,7 @@ def evaluate_and_plot_all(full: bool = False, seed: int = config.SEED) -> Tuple[
         lora_rank=lora_rank,
         device=device,
         amp_dtype=amp_dtype,
+        seed=seed,
     )
     multitask_csv = config.RESULTS_DIR / "summary_multitask.csv"
     df_multitask.to_csv(multitask_csv, index=False)
@@ -749,14 +1115,48 @@ def evaluate_and_plot_all(full: bool = False, seed: int = config.SEED) -> Tuple[
     interference_csv = config.RESULTS_DIR / "interference_stats.csv"
     df_interference.to_csv(interference_csv, index=False)
 
+    # Experiment 4: Component Ablation Study
+    df_ablation = run_ablation_experiment(
+        clip_model=clip_model,
+        base_weights=base_weights,
+        bundles=bundles,
+        val_caches=val_caches,
+        text_embs=text_embs,
+        task_deltas=task_deltas,
+        zs_val_accs=zs_val_accs,
+        expert_test_accs=expert_test_accs,
+        artifacts=artifacts,
+        lora_rank=lora_rank,
+        device=device,
+        amp_dtype=amp_dtype,
+    )
+    ablation_csv = config.RESULTS_DIR / "summary_ablation.csv"
+    df_ablation.to_csv(ablation_csv, index=False)
+
+    # Experiment 5: Lambda Sensitivity Analysis
+    df_lambda = run_lambda_sensitivity_experiment(
+        clip_model=clip_model,
+        base_weights=base_weights,
+        bundles=bundles,
+        text_embs=text_embs,
+        expert_test_accs=expert_test_accs,
+        artifacts=artifacts,
+        device=device,
+        amp_dtype=amp_dtype,
+    )
+    lambda_csv = config.RESULTS_DIR / "lambda_sensitivity.csv"
+    df_lambda.to_csv(lambda_csv, index=False)
+
     # Generate 300-DPI Plots
     plot_multitask_comparison(df_multitask, config.RESULTS_DIR / "plot_multitask_comparison.png")
     plot_continual_merging(df_continual, config.RESULTS_DIR / "plot_continual_merging.png")
     plot_layerwise_interference(df_interference, config.RESULTS_DIR / "plot_layerwise_interference.png")
+    plot_ablation(df_ablation, config.RESULTS_DIR / "plot_ablation.png")
+    plot_lambda_sensitivity(df_lambda, config.RESULTS_DIR / "plot_lambda_sensitivity.png")
 
     # Clean up GPU & CPU memory
     apply_deltas_to_vision_model(clip_model.vision_model, base_weights, None)
-    del clip_model, base_weights, text_embs, bundles, val_caches, task_deltas
+    del clip_model, base_weights, text_embs, bundles, val_caches, task_deltas, artifacts
     gc.collect()
     if torch.cuda.is_available():
         torch.cuda.empty_cache()
@@ -765,6 +1165,17 @@ def evaluate_and_plot_all(full: bool = False, seed: int = config.SEED) -> Tuple[
     print("SUMMARY: MULTI-TASK MODEL MERGING (TEST ACCURACY %)")
     print("=" * 80)
     print(df_multitask.to_string(index=False))
+
+    print("\n" + "=" * 80)
+    print("SUMMARY: OSR-MERGE COMPONENT ABLATION STUDY (TEST ACCURACY %)")
+    print("=" * 80)
+    print(df_ablation.to_string(index=False))
+
+    print("\n" + "=" * 80)
+    print("SUMMARY: LAMBDA SENSITIVITY ANALYSIS (AVERAGE TEST ACCURACY %)")
+    print("=" * 80)
+    pivot_lam = df_lambda.pivot(index="Method", columns="Lambda", values="Average Accuracy (%)")
+    print(pivot_lam.to_string())
 
     print("\n" + "=" * 80)
     print("SUMMARY: CONTINUAL (SEQUENTIAL) MERGING (1 -> 2 -> 3 -> 4)")
@@ -785,7 +1196,7 @@ def evaluate_and_plot_all(full: bool = False, seed: int = config.SEED) -> Tuple[
     )
     print(f"\nAll CSVs and 300-DPI plots saved to: {config.RESULTS_DIR}")
 
-    return df_multitask, df_continual, df_interference
+    return df_multitask, df_continual, df_interference, df_ablation, df_lambda
 
 
 def parse_args() -> argparse.Namespace:

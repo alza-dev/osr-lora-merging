@@ -1,0 +1,5 @@
+Variant,Orthogonal SVD,Headroom Weights,CIFAR10,SVHN,FashionMNIST,OxfordIIITPet,Average Accuracy (%),Normalized Accuracy (%),Best Lambda
+Task Arithmetic (Baseline),No,No,93.8,87.27,87.27,92.33,90.17,96.99,0.70
+Headroom-Only,No,Yes,92.4,90.2,85.93,91.73,90.07,96.87,3.00
+Orthogonal-Only,Yes,No,93.6,88.73,87.73,91.53,90.4,97.24,3.50
+Full OSR-Merge,Yes,Yes,93.07,91.4,86.4,92.27,90.78,97.64,3.00
