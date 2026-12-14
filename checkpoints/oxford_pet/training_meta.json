@@ -1,0 +1,37 @@
+{
+  "task_name": "oxford_pet",
+  "display_name": "OxfordIIITPet",
+  "best_epoch": 5,
+  "best_val_acc": 0.94,
+  "trainable_params": 1179648,
+  "num_train": 3180,
+  "num_val": 500,
+  "num_test": 1500,
+  "history": [
+    {
+      "epoch": 1,
+      "train_loss": 0.37171742916107176,
+      "val_acc": 0.9
+    },
+    {
+      "epoch": 2,
+      "train_loss": 0.11164802365005017,
+      "val_acc": 0.94
+    },
+    {
+      "epoch": 3,
+      "train_loss": 0.02496519363950938,
+      "val_acc": 0.928
+    },
+    {
+      "epoch": 4,
+      "train_loss": 0.007812155662104487,
+      "val_acc": 0.94
+    },
+    {
+      "epoch": 5,
+      "train_loss": 0.004010335798375309,
+      "val_acc": 0.94
+    }
+  ]
+}

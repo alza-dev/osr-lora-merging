@@ -1,0 +1,7 @@
+.venv/
+hf_cache/
+data/
+__pycache__/
+.matplotlib/
+*.pyc
+*.zip

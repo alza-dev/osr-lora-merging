@@ -1,0 +1,37 @@
+{
+  "task_name": "svhn",
+  "display_name": "SVHN",
+  "best_epoch": 5,
+  "best_val_acc": 0.906,
+  "trainable_params": 1179648,
+  "num_train": 4000,
+  "num_val": 500,
+  "num_test": 1500,
+  "history": [
+    {
+      "epoch": 1,
+      "train_loss": 1.0917085579463415,
+      "val_acc": 0.812
+    },
+    {
+      "epoch": 2,
+      "train_loss": 0.3582183709220281,
+      "val_acc": 0.874
+    },
+    {
+      "epoch": 3,
+      "train_loss": 0.17643886804580688,
+      "val_acc": 0.896
+    },
+    {
+      "epoch": 4,
+      "train_loss": 0.08717898717002263,
+      "val_acc": 0.906
+    },
+    {
+      "epoch": 5,
+      "train_loss": 0.048103793745949155,
+      "val_acc": 0.906
+    }
+  ]
+}

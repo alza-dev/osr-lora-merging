@@ -1,0 +1,37 @@
+{
+  "task_name": "fashion_mnist",
+  "display_name": "FashionMNIST",
+  "best_epoch": 4,
+  "best_val_acc": 0.92,
+  "trainable_params": 1179648,
+  "num_train": 4000,
+  "num_val": 500,
+  "num_test": 1500,
+  "history": [
+    {
+      "epoch": 1,
+      "train_loss": 0.49760179008756367,
+      "val_acc": 0.872
+    },
+    {
+      "epoch": 2,
+      "train_loss": 0.22011326572724751,
+      "val_acc": 0.908
+    },
+    {
+      "epoch": 3,
+      "train_loss": 0.13650421697705512,
+      "val_acc": 0.9
+    },
+    {
+      "epoch": 4,
+      "train_loss": 0.06176813260193855,
+      "val_acc": 0.92
+    },
+    {
+      "epoch": 5,
+      "train_loss": 0.03479163472851118,
+      "val_acc": 0.916
+    }
+  ]
+}

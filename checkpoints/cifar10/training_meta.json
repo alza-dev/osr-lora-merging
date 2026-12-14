@@ -1,0 +1,37 @@
+{
+  "task_name": "cifar10",
+  "display_name": "CIFAR10",
+  "best_epoch": 5,
+  "best_val_acc": 0.984,
+  "trainable_params": 1179648,
+  "num_train": 4000,
+  "num_val": 500,
+  "num_test": 1500,
+  "history": [
+    {
+      "epoch": 1,
+      "train_loss": 0.20104855949443484,
+      "val_acc": 0.98
+    },
+    {
+      "epoch": 2,
+      "train_loss": 0.05171300515177704,
+      "val_acc": 0.97
+    },
+    {
+      "epoch": 3,
+      "train_loss": 0.007700177589579234,
+      "val_acc": 0.982
+    },
+    {
+      "epoch": 4,
+      "train_loss": 0.0009341541500318618,
+      "val_acc": 0.984
+    },
+    {
+      "epoch": 5,
+      "train_loss": 0.00042100901168490214,
+      "val_acc": 0.984
+    }
+  ]
+}
