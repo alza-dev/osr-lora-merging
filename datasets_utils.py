@@ -228,6 +228,22 @@ def _load_raw_dataset(
             download=True,
         )
         class_names = list(ds.classes)
+    elif task_name == "mnist":
+        ds = datasets.MNIST(
+            root=str(task_root),
+            train=(split_kind == "train"),
+            transform=transform,
+            download=True,
+        )
+        class_names = [f"digit {i}" for i in range(10)]
+    elif task_name == "cifar100":
+        ds = datasets.CIFAR100(
+            root=str(task_root),
+            train=(split_kind == "train"),
+            transform=transform,
+            download=True,
+        )
+        class_names = list(ds.classes)
     else:
         raise ValueError(f"Unknown task_name: {task_name}")
 
@@ -238,6 +254,7 @@ def load_task_data(
     task_name: str,
     processor,
     full: bool = False,
+    full_test: Optional[bool] = None,
     seed: int = config.SEED,
     batch_size: int = config.BATCH_SIZE,
     eval_batch_size: int = config.EVAL_BATCH_SIZE,
@@ -273,7 +290,8 @@ def load_task_data(
 
     test_targets = _extract_targets(test_ds_raw)
     all_test_indices = np.arange(len(test_ds_raw), dtype=np.int64)
-    test_limit = None if full else min(config.TEST_SAMPLES, len(all_test_indices))
+    use_full_test = full if full_test is None else full_test
+    test_limit = None if use_full_test else min(config.TEST_SAMPLES, len(all_test_indices))
     test_indices = _stratified_sample_indices(
         all_test_indices, test_targets, num_samples=test_limit, rng=rng
     )

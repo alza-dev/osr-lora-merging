@@ -1,0 +1,37 @@
+{
+  "task_name": "mnist",
+  "display_name": "MNIST",
+  "best_epoch": 5,
+  "best_val_acc": 0.984,
+  "trainable_params": 1179648,
+  "num_train": 4000,
+  "num_val": 500,
+  "num_test": 1500,
+  "history": [
+    {
+      "epoch": 1,
+      "train_loss": 0.5869732735648988,
+      "val_acc": 0.968
+    },
+    {
+      "epoch": 2,
+      "train_loss": 0.06327727176840343,
+      "val_acc": 0.98
+    },
+    {
+      "epoch": 3,
+      "train_loss": 0.018349024511518933,
+      "val_acc": 0.982
+    },
+    {
+      "epoch": 4,
+      "train_loss": 0.006215658807565296,
+      "val_acc": 0.984
+    },
+    {
+      "epoch": 5,
+      "train_loss": 0.0028722106464325434,
+      "val_acc": 0.984
+    }
+  ]
+}

@@ -14,6 +14,7 @@ PROJECT_ROOT: Path = Path(__file__).resolve().parent
 DATA_DIR: Path = PROJECT_ROOT / "data"
 CHECKPOINT_DIR: Path = PROJECT_ROOT / "checkpoints"
 RESULTS_DIR: Path = PROJECT_ROOT / "results"
+RESULTS_PAPER_DIR: Path = PROJECT_ROOT / "results_paper"
 CACHE_DIR: Path = PROJECT_ROOT / "hf_cache"
 MPL_CACHE_DIR: Path = PROJECT_ROOT / ".matplotlib"
 
@@ -49,11 +50,14 @@ MAX_GRAD_NORM: float = 1.0
 
 # Dataset settings and continual learning task order: 1 -> 2 -> 3 -> 4
 TASKS: list[str] = ["cifar10", "svhn", "fashion_mnist", "oxford_pet"]
+PAPER_TASKS: list[str] = ["cifar10", "svhn", "fashion_mnist", "oxford_pet", "mnist", "cifar100"]
 TASK_DISPLAY_NAMES: dict[str, str] = {
     "cifar10": "CIFAR10",
     "svhn": "SVHN",
     "fashion_mnist": "FashionMNIST",
     "oxford_pet": "OxfordIIITPet",
+    "mnist": "MNIST",
+    "cifar100": "CIFAR100",
 }
 
 TRAIN_SAMPLES: int = 4000
@@ -71,6 +75,8 @@ OSR_HEADROOM_BETA: float = 0.20
 OSR_ORTHO_V: bool = False
 OSR_LAMBDAS: list[float] = [0.5, 1.0, 1.5, 2.0, 2.5, 3.0, 3.5, 4.0]
 LAMBDA_SENSITIVITY_GRID: list[float] = [0.3, 0.5, 0.7, 1.0, 1.5, 2.0, 3.0]
+PAPER_OSR_LAMBDAS: list[float] = [0.5, 1.0, 1.5, 2.0, 2.5, 3.0, 3.5, 4.0, 4.5, 5.0]
+PAPER_LAMBDA_SENSITIVITY_GRID: list[float] = [0.3, 0.5, 0.7, 1.0, 1.5, 2.0, 3.0, 4.0]
 
 
 def ensure_dirs() -> None:
