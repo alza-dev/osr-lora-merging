@@ -5,3 +5,15 @@ __pycache__/
 .matplotlib/
 *.pyc
 *.zip
+**/fisher/
+*.pt
+*.npz
+# Local heavy data, caches, checkpoints & legacy runs
+__pycache__/
+.matplotlib/
+data/
+hf_cache/
+checkpoints/
+checkpoints_seed/
+**/*.npz
+REVIEW_FA.md

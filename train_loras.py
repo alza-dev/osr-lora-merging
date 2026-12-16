@@ -68,8 +68,13 @@ def train_single_task(
     batch_size: int = config.BATCH_SIZE,
     lr: float = config.LEARNING_RATE,
     seed: int = config.SEED,
+    save_root: Path | None = None,
+    lora_init=None,
 ) -> Dict[str, object]:
-    """Train one vision LoRA adapter on task_name and save to checkpoints/{task_name}/."""
+    """Train one vision LoRA adapter on task_name and save to {save_root}/{task_name}/.
+
+    ``lora_init(peft_model)`` optionally overrides the default LoRA initialization.
+    """
     config.set_seed(seed)
     device = config.DEVICE
     amp_dtype = config.get_amp_dtype()
@@ -106,6 +111,8 @@ def train_single_task(
         bias="none",
     )
     vision_lora = get_peft_model(clip_model.vision_model, lora_config)
+    if lora_init is not None:
+        lora_init(vision_lora)
     vision_lora.to(device)
 
     trainable_params = [p for p in vision_lora.parameters() if p.requires_grad]
@@ -216,7 +223,7 @@ def train_single_task(
         for k, v in best_lora_state.items():
             current_state[k].copy_(v.to(current_state[k].device))
 
-    save_dir = config.CHECKPOINT_DIR / task_name
+    save_dir = (save_root or config.CHECKPOINT_DIR) / task_name
     save_dir.mkdir(parents=True, exist_ok=True)
     vision_lora.save_pretrained(str(save_dir))
 
