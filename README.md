@@ -142,4 +142,4 @@ Heavy artifacts (`checkpoints_seed/` and `results_v3_sota_seed/test_predictions_
 
 1. **Single Independent Seed:** Current independent-adapter results rely on one training seed sequence (`seed = 1000 + idx`). Multi-seed training (at least 3 independent seed bases) is planned for the thesis phase.
 2. **Additional Baselines:** Direct comparison with `TSV-M` (joint `U+V` orthogonalization) and `RegMean`, plus multi-order continual merging (3 task permutations).
-3. **Rank-Constrained `FeatCal`:** Current `FeatCal` produces dense updates on 48 attention matrices. Formulating an exact closed-form Reduced-Rank Ridge calibration ($\Delta_k = \operatorname{SVD}_k(\Delta^\ast G^{1/2}) G^{-1/2}$) to preserve compact LoRA adapter structure is the main algorithmic target for the thesis phase.
+3. **Rank-Constrained `FeatCal`:** Current `FeatCal` produces dense updates on 48 attention matrices. Formulating an exact closed-form Reduced-Rank Ridge calibration ($\Delta_k = \mathrm{SVD}_k(\Delta^\ast G^{1/2}) G^{-1/2}$) to preserve compact LoRA adapter structure is the main algorithmic target for the thesis phase.
