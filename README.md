@@ -1,21 +1,21 @@
-﻿# Empirical Study of LoRA Adapter Merging & Layer-Wise Feature Calibration (`FeatCal`) on Multi-Task CLIP
+# Empirical Study of LoRA Adapter Merging & Layer-Wise Feature Calibration (`FeatCal`) on Multi-Task CLIP
 
 A controlled empirical benchmark comparing **data-free**, **data-assisted (Fisher / HR-Merge)**, and **unlabeled layer-wise feature calibration (`FeatCal`)** methods for merging independently trained LoRA adapters on `openai/clip-vit-base-patch32` across six heterogeneous vision benchmarks (**69,701** official test images).
 
-> **Key Takeaway:** Under a fair validation-tuned scaling protocol on **independently initialized** LoRA adapters (`cos(lora_A) = 0.0002`), data-free weight-space methods plateau around **86.12%â€“86.67%** (`Orthogonal-Only` leads data-free at `+0.56 pp` over Task Arithmetic, while `TIES`, `DARE-TIES`, `Iso-C`, `Iso-CTS`, and `WUDI` underperform tuned Task Arithmetic). Applying sequential layer-wise `FeatCal` with only **64 unlabeled train-split images per task** (384 total) lifts accuracy to **90.73%** (`+4.61 pp`), reaching **90.95%â€“90.99%** at `N=256` (**98.7% of the 92.09% single-task expert ceiling**).
+> **Key Takeaway:** Under a fair validation-tuned scaling protocol on **independently initialized** LoRA adapters (`cos(lora_A) = 0.0002`), data-free weight-space methods plateau around **86.12%–86.67%** (`Orthogonal-Only` leads data-free at `+0.56 pp` over Task Arithmetic, while `TIES`, `DARE-TIES`, `Iso-C`, `Iso-CTS`, and `WUDI` underperform tuned Task Arithmetic). Applying sequential layer-wise `FeatCal` with only **64 unlabeled train-split images per task** (384 total) lifts accuracy to **90.73%** (`+4.61 pp`), reaching **90.95%–90.99%** at `N=256` (**98.7% of the 92.09% single-task expert ceiling**).
 
 ---
 
 ## 1. Benchmarks & Experimental Setup
 
 - **Backbone:** `openai/clip-vit-base-patch32` (frozen text encoder; 152,456,961 total parameters).
-- **LoRA Configuration:** Applied to all 4 attention projections (`q_proj`, `k_proj`, `v_proj`, `out_proj`) across 12 vision transformer blocks (`r=16`, `Î±=32`, `dropout=0.05`, `1,179,648` trainable parameters = `0.77%`).
+- **LoRA Configuration:** Applied to all 4 attention projections (`q_proj`, `k_proj`, `v_proj`, `out_proj`) across 12 vision transformer blocks (`r=16`, `α=32`, `dropout=0.05`, `1,179,648` trainable parameters = `0.77%`).
 - **Training:** `AdamW` (`lr=3e-4`, `weight_decay=0.01`, `batch_size=64`, `5` epochs, `bfloat16`).
 - **Evaluation:** Deterministic `float32` (no autocast) on the **full official test splits** (**69,701 images**). All reported averages are **unweighted macro-averages** across the 6 datasets. No Task Router is used for adapter selection; standard CLIP per-dataset text class prompts (`text_embs[t]`) are used during evaluation.
 - **Fair Hyperparameter Tuning (Zero Test Leakage):**
   - V2 $\gamma$ grid (`study_v2.py`): **14 points** on Validation (`0.3, 0.4, 0.5, 0.6, 0.65, 0.7, 0.75, 0.8, 0.85, 0.9, 1.0, 1.1, 1.25, 1.4`).
   - V3 $\gamma$ grid (`run_v3_sota.py`): **12 points** on Validation (`0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0, 1.1, 1.25, 1.4`).
-  - `FeatCal` ridge ratio (`Î»_ratio = 0.05`) tuned on Validation; calibration images are unlabeled samples drawn from the **Train Split** of each dataset (zero Val/Test leakage).
+  - `FeatCal` ridge ratio (`λ_ratio = 0.05`) tuned on Validation; calibration images are unlabeled samples drawn from the **Train Split** of each dataset (zero Val/Test leakage).
 - **Statistical Testing:** **10,000-iteration paired bootstrap** 95% confidence intervals (measuring test-sample uncertainty for the independent-seed adapter set) + pooled McNemar tests (`advanced_merging.py`).
 - **Hardware:** NVIDIA GeForce RTX 3050 (8 GB VRAM), 64 GB DDR5 RAM (5200 MHz).
 
@@ -33,17 +33,17 @@ A controlled empirical benchmark comparing **data-free**, **data-assisted (Fishe
 
 ---
 
-## 2. Main Results (Independent `lora_A` Adapters â€” `checkpoints_seed`)
+## 2. Main Results (Independent `lora_A` Adapters — `checkpoints_seed`)
 
 All numbers below are directly taken from `results_v2_6tasks_seed/multitask_v2.csv`, `results_v3_sota_seed/summary_v3_sota.csv`, and `results_v3_sota_seed/featcal_sample_ablation.csv`.
 
 ### A. Multi-Task Merging Comparison (69,701 Official Test Images)
 
-| Method | Data Regime | Î³ (Val) | Macro Avg (%) | Norm (%) | Worst Norm (%) | Î” vs. TA [95% CI] |
+| Method | Data Regime | γ (Val) | Macro Avg (%) | Norm (%) | Worst Norm (%) | Δ vs. TA [95% CI] |
 | :--- | :--- | :---: | :---: | :---: | :---: | :---: |
-| Zero-Shot CLIP | Pretrained Base | â€” | 58.70 | 64.11 | 20.12 | -27.42 pp |
-| LoRA Experts (Ceiling) | 6 Separate Experts | â€” | 92.09 | 100.00 | 100.00 | +5.97 pp |
-| Simple Averaging | Data-Free | â€” | 76.49 | 83.17 | 57.08 | -9.62 [-9.89, -9.35] |
+| Zero-Shot CLIP | Pretrained Base | — | 58.70 | 64.11 | 20.12 | -27.42 pp |
+| LoRA Experts (Ceiling) | 6 Separate Experts | — | 92.09 | 100.00 | 100.00 | +5.97 pp |
+| Simple Averaging | Data-Free | — | 76.49 | 83.17 | 57.08 | -9.62 [-9.89, -9.35] |
 | DARE-TIES | Data-Free | 0.80 | 85.21 | 92.33 | 85.40 | -0.91 [-1.06, -0.75] |
 | TIES | Data-Free | 0.70 | 85.58 | 92.71 | 85.38 | -0.53 [-0.68, -0.38] |
 | Iso-CTS | Data-Free | 0.90 | 85.79 | 92.98 | 83.42 | -0.33 [-0.53, -0.12] |
@@ -64,11 +64,11 @@ All numbers below are directly taken from `results_v2_6tasks_seed/multitask_v2.c
 
 *Implementation notes:*
 - `Orthogonal-Only` and `OSR-Merge` orthogonalize left singular vectors `U` via polar whitening (`OSR_ORTHO_V=False` in `merging_methods.py`).
-- `FeatCal` calibrates the 4 linear attention projections (`q_proj`, `k_proj`, `v_proj`, `out_proj`) sequentially (`Q,K,V â†’ Out`) using closed-form `float64` Ridge regression without bias/LayerNorm affine updates.
+- `FeatCal` calibrates the 4 linear attention projections (`q_proj`, `k_proj`, `v_proj`, `out_proj`) sequentially (`Q,K,V → Out`) using closed-form `float64` Ridge regression without bias/LayerNorm affine updates.
 
-### B. `FeatCal` Sample Efficiency (`Task Arithmetic Î³=0.50`, `Î»_ratio=0.05`)
+### B. `FeatCal` Sample Efficiency (`Task Arithmetic γ=0.50`, `λ_ratio=0.05`)
 
-| Unlabeled Images / Task (`N`) | Total Images | Macro Avg (%) | Worst Norm (%) | Î” vs. `N=0` [95% CI] |
+| Unlabeled Images / Task (`N`) | Total Images | Macro Avg (%) | Worst Norm (%) | Δ vs. `N=0` [95% CI] |
 | :---: | :---: | :---: | :---: | :---: |
 | `0` (Baseline TA) | 0 | 86.12 | 87.66 | 0.00 |
 | `16` | 96 | 89.64 | 93.94 | +3.52 [+3.28, +3.75] |
@@ -83,23 +83,23 @@ All numbers below are directly taken from `results_v2_6tasks_seed/multitask_v2.c
 
 ```text
 lora_model_merging/
-â”œâ”€â”€ config.py                     # Core hyperparameters & task lists (TASKS / PAPER_TASKS)
-â”œâ”€â”€ datasets_utils.py             # Official dataset loaders & deterministic Train/Val/Test splits
-â”œâ”€â”€ train_loras.py                # Single-task LoRA training helper (shared-seed baseline)
-â”œâ”€â”€ train_variant.py              # Independent-seed & OSRM-initialized LoRA training
-â”œâ”€â”€ merging_methods.py            # Task Arithmetic, TIES, DARE-TIES, Orthogonal-Only, OSR-Merge
-â”œâ”€â”€ advanced_merging.py           # Fisher Merging, HR-Merge, 10,000-iter Paired Bootstrap & McNemar
-â”œâ”€â”€ study_v2.py                   # V2 fair 14-point Î³-grid benchmark & continual merging logic
-â”œâ”€â”€ run_v2.py                     # CLI entry point for V2 multi-task & continual benchmarks
-â”œâ”€â”€ run_v3_sota.py                # V3 benchmark: Iso-C, Iso-CTS, WUDI-Merging, FeatCal (N=256)
-â”œâ”€â”€ run_featcal_ablation.py       # FeatCal unlabeled sample-size ablation (N âˆˆ {0..256})
-â”œâ”€â”€ test_study.py                 # Unit tests for merging and statistical utilities
-â”œâ”€â”€ results_v2_6tasks_seed/       # Primary Independent-A V2 CSVs & plots
-â”œâ”€â”€ results_v3_sota_seed/         # Primary Independent-A V3 & FeatCal ablation CSVs & plots
-â”œâ”€â”€ results_v2_6tasks/            # Shared-A (cos=0.9612) comparison CSVs & plots
-â”œâ”€â”€ legacy/                       # Archived V1 4-task scripts & early results
-â”œâ”€â”€ requirements.txt
-â””â”€â”€ README.md
+├── config.py                     # Core hyperparameters & task lists (TASKS / PAPER_TASKS)
+├── datasets_utils.py             # Official dataset loaders & deterministic Train/Val/Test splits
+├── train_loras.py                # Single-task LoRA training helper (shared-seed baseline)
+├── train_variant.py              # Independent-seed & OSRM-initialized LoRA training
+├── merging_methods.py            # Task Arithmetic, TIES, DARE-TIES, Orthogonal-Only, OSR-Merge
+├── advanced_merging.py           # Fisher Merging, HR-Merge, 10,000-iter Paired Bootstrap & McNemar
+├── study_v2.py                   # V2 fair 14-point γ-grid benchmark & continual merging logic
+├── run_v2.py                     # CLI entry point for V2 multi-task & continual benchmarks
+├── run_v3_sota.py                # V3 benchmark: Iso-C, Iso-CTS, WUDI-Merging, FeatCal (N=256)
+├── run_featcal_ablation.py       # FeatCal unlabeled sample-size ablation (N ∈ {0..256})
+├── test_study.py                 # Unit tests for merging and statistical utilities
+├── results_v2_6tasks_seed/       # Primary Independent-A V2 CSVs & plots
+├── results_v3_sota_seed/         # Primary Independent-A V3 & FeatCal ablation CSVs & plots
+├── results_v2_6tasks/            # Shared-A (cos=0.9612) comparison CSVs & plots
+├── legacy/                       # Archived V1 4-task scripts & early results
+├── requirements.txt
+└── README.md
 ```
 
 ---
@@ -111,23 +111,23 @@ lora_model_merging/
 pip install -r requirements.txt
 ```
 
-### Step 1 â€” Train 6 Independent LoRA Adapters (`checkpoints_seed/`)
+### Step 1 — Train 6 Independent LoRA Adapters (`checkpoints_seed/`)
 ```bash
 python train_variant.py --init seed --tasks cifar10 svhn fashion_mnist oxford_pet mnist cifar100
 ```
 
-### Step 2 â€” Run V2 Multi-Task & Continual Benchmark (`results_v2_6tasks_seed/`)
+### Step 2 — Run V2 Multi-Task & Continual Benchmark (`results_v2_6tasks_seed/`)
 ```bash
 python run_v2.py --ckpt-dir checkpoints_seed --tasks cifar10 svhn fashion_mnist oxford_pet mnist cifar100 --full-test --no-test-sweep --out results_v2_6tasks_seed
 ```
 
-### Step 3 â€” Run V3 SOTA & `FeatCal` (`results_v3_sota_seed/`)
+### Step 3 — Run V3 SOTA & `FeatCal` (`results_v3_sota_seed/`)
 ```bash
 python run_v3_sota.py
 python run_featcal_ablation.py
 ```
 
-### Step 4 â€” Run Unit Tests
+### Step 4 — Run Unit Tests
 ```bash
 python test_study.py
 ```
