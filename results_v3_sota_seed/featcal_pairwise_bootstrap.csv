@@ -1,0 +1,8 @@
+Category,Baseline,Comparison,Diff (pp),CI95 Low,CI95 High,Interpretation
+Pure FeatCal Gain,Task Arithmetic,Task Arithmetic + FeatCal,+4.83,+4.61,+5.06,Significant (CI95 > 0)
+Pure FeatCal Gain,Iso-C,Iso-C + FeatCal,+5.08,+4.84,+5.31,Significant (CI95 > 0)
+Pure FeatCal Gain,WUDI-Merging (tuned),WUDI-Merging + FeatCal,+5.08,+4.84,+5.31,Significant (CI95 > 0)
+Pure FeatCal Gain,Fisher,Fisher + FeatCal,+4.19,+3.96,+4.42,Significant (CI95 > 0)
+Stage-1 Invariance,Task Arithmetic + FeatCal,Iso-C + FeatCal,+0.04,-0.01,+0.08,Not Significant (CI95 spans 0)
+Stage-1 Invariance,Task Arithmetic + FeatCal,WUDI-Merging + FeatCal,+0.00,-0.03,+0.03,Not Significant (CI95 spans 0)
+Stage-1 Invariance,Task Arithmetic + FeatCal,Fisher + FeatCal,-0.02,-0.06,+0.02,Not Significant (CI95 spans 0)
