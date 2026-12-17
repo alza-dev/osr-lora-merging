@@ -1,0 +1,3 @@
+regime,ckpt_dir,num_tasks,num_layers,num_pairs,mean_row_cos,std_row_cos,mean_flat_cos,std_flat_cos
+Shared-A,checkpoints,6,48,15,0.961168,0.010673,0.960895,0.004342
+Independent-A,checkpoints_seed,6,48,15,0.000244,0.009043,0.000232,0.001159
