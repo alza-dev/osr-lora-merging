@@ -134,7 +134,7 @@ python test_study.py
 
 ### Pretrained Checkpoints & Raw Prediction Arrays
 Heavy artifacts (`checkpoints_seed/` and `results_v3_sota_seed/test_predictions_correct.npz`) are excluded from Git via `.gitignore` and archived externally for fast reproduction without retraining:
-- **Google Drive Archive (Checkpoints + `.npz`):** `[Insert Google Drive Link Here]`
+- **Google Drive Archive (Checkpoints + `.npz`):** [Download from Google Drive](https://drive.google.com/drive/folders/1naV4G0hvbSjk3gLb86UeUQuq_pSCJceq?usp=sharing)
 
 ---
 
